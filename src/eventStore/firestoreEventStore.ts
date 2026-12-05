@@ -27,7 +27,6 @@ import type {
   FirestoreReadEvent,
   FirestoreReadEventMetadata,
   Logger,
-  ReadByGlobalPositionOptions,
   ReadStreamOptions,
   StreamMetadata,
 } from './types';
@@ -127,7 +126,6 @@ function toReadEvent<EventType extends Event>(
       streamName,
       streamVersion: BigInt(data.streamVersion),
       streamPosition: BigInt(data.streamVersion),
-      globalPosition: BigInt(data.globalPosition),
       timestamp: timestampToDate(data.timestamp),
     },
   } as FirestoreReadEvent<EventType>;
@@ -135,7 +133,6 @@ function toReadEvent<EventType extends Event>(
 
 const DEFAULT_COLLECTIONS: CollectionConfig = {
   streams: 'streams',
-  counters: '_counters',
 };
 
 /**
@@ -144,7 +141,8 @@ const DEFAULT_COLLECTIONS: CollectionConfig = {
  * Stores events in Firestore using a subcollection pattern:
  * - /streams/{streamName} - Stream metadata (version, timestamps)
  * - /streams/{streamName}/events/{version} - Individual events
- * - /_counters/global_position - Global event counter
+ *
+ * An append writes only its own stream, and the store keeps no global order.
  */
 export class FirestoreEventStoreImpl implements FirestoreEventStore {
   public readonly collections: CollectionConfig;
@@ -232,64 +230,6 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
 
       safeLog.error(this.logger, 'Failed to read stream', {
         streamName,
-        error,
-      });
-
-      throw error;
-    } finally {
-      span.end();
-    }
-  }
-
-  /**
-   * Read events of every stream in global order.
-   *
-   * Uses a collection group query over `events`, so it needs a collection group index on
-   * `globalPosition` (see the README for the index definition).
-   */
-  async readByGlobalPosition<EventType extends Event>(
-    options: ReadByGlobalPositionOptions = {},
-  ): Promise<FirestoreReadEvent<EventType>[]> {
-    const span = tracer.startSpan('emmett.firestore.read_by_global_position');
-
-    try {
-      const { after, maxCount } = options;
-
-      safeLog.debug(this.logger, 'Reading by global position', {
-        after: after?.toString(),
-        maxCount,
-      });
-
-      let query = this.firestore
-        .collectionGroup('events')
-        .orderBy('globalPosition', 'asc');
-
-      if (after !== undefined) {
-        query = query.where('globalPosition', '>', Number(after));
-      }
-      if (maxCount !== undefined && maxCount > 0) {
-        query = query.limit(maxCount);
-      }
-
-      const snapshot = await withinSpan(span, () => query.get());
-
-      // events/{version} lives under streams/{streamName}, so the stream name is the grandparent id
-      const events = snapshot.docs.map((doc) =>
-        toReadEvent<EventType>(
-          doc.ref.parent.parent!.id,
-          doc.data() as EventDocument,
-        ),
-      );
-
-      span.setAttribute('emmett.event_count', events.length);
-      span.setStatus({ code: SpanStatusCode.OK });
-
-      return events;
-    } catch (error) {
-      span.recordException(error as Error);
-      span.setStatus({ code: SpanStatusCode.ERROR });
-
-      safeLog.error(this.logger, 'Failed to read by global position', {
         error,
       });
 
@@ -454,21 +394,11 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
       currentVersion,
     );
 
-    // 3. Get and increment global position counter
-    const counterRef = this.firestore
-      .collection(this.collections.counters)
-      .doc('global_position');
-
-    const counterDoc = await transaction.get(counterRef);
-    let globalPosition = counterDoc.exists
-      ? ((counterDoc.data()?.value as number) ?? 0)
-      : 0;
-
-    // 4. Calculate starting version for new events
+    // 3. Calculate starting version for new events
     const baseVersion =
       currentVersion === STREAM_DOES_NOT_EXIST ? -1 : Number(currentVersion);
 
-    // 5. Append events to subcollection
+    // 4. Append events to subcollection
     const TimestampClass = this.firestore.constructor as unknown as {
       Timestamp: typeof Timestamp;
     };
@@ -489,7 +419,6 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
         data: event.data,
         ...(metadata && { metadata }),
         timestamp: now,
-        globalPosition: globalPosition++,
         streamVersion: eventVersion,
         messageId,
       };
@@ -502,12 +431,11 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
         messageId,
         streamName,
         streamVersion: eventVersion,
-        globalPosition: eventDocument.globalPosition,
         timestamp: now,
       });
     });
 
-    // 6. Update stream metadata
+    // 5. Update stream metadata
     const newVersion = baseVersion + events.length;
     const updatedMetadata: StreamMetadata = {
       version: newVersion,
@@ -517,23 +445,17 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
 
     transaction.set(streamRef, updatedMetadata);
 
-    // 7. Update global position counter
-    transaction.set(counterRef, {
-      value: globalPosition,
-      updatedAt: now,
-    });
-
     safeLog.debug(this.logger, 'Events written to transaction', {
       streamName,
       count: events.length,
       newVersion,
     });
 
-    // 8. Let the hooks add their own writes to this transaction: the store one, then the call one
+    // 6. Let the hooks add their own writes to this transaction: the store one, then the call one
     await this.hooks.beforeCommit?.(transaction, appendedEvents);
     await beforeCommit?.(transaction, appendedEvents);
 
-    // 9. Return result
+    // 7. Return result
     return {
       nextExpectedStreamVersion: BigInt(newVersion),
       createdNewStream: !streamExists,

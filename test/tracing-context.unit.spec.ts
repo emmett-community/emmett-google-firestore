@@ -92,13 +92,8 @@ describe('Tracing context', () => {
     });
 
     await eventStore.readStream('Test-1');
-    await eventStore.readByGlobalPosition();
 
     const [read] = finished('emmett.firestore.read_stream');
-    const [readAll] = finished('emmett.firestore.read_by_global_position');
-    expect(seen).toEqual([
-      read.spanContext().spanId,
-      readAll.spanContext().spanId,
-    ]);
+    expect(seen).toEqual([read.spanContext().spanId]);
   });
 });

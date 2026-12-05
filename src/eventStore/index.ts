@@ -13,7 +13,6 @@ export type {
   AppendedEvent,
   BeforeCommitHook,
   ReadStreamOptions,
-  ReadByGlobalPositionOptions,
   ExpectedStreamVersion,
   CollectionConfig,
   StreamMetadata,

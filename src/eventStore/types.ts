@@ -6,7 +6,7 @@ import type {
 import type {
   Event,
   ReadEvent,
-  ReadEventMetadataWithGlobalPosition,
+  ReadEventMetadataWithoutGlobalPosition,
 } from '@event-driven-io/emmett';
 import {
   STREAM_DOES_NOT_EXIST,
@@ -139,7 +139,6 @@ export interface EventDocument {
   data: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   timestamp: Timestamp;
-  globalPosition: number;
   streamVersion: number;
   /**
    * Unique id of the event (UUID). Absent on events written before it was introduced;
@@ -151,21 +150,11 @@ export interface EventDocument {
 /**
  * Firestore-specific read event metadata
  */
-export interface FirestoreReadEventMetadata extends ReadEventMetadataWithGlobalPosition {
+export interface FirestoreReadEventMetadata extends ReadEventMetadataWithoutGlobalPosition {
   streamName: string;
   streamVersion: bigint;
   timestamp: Date;
   messageId: string;
-}
-
-/**
- * Options for reading events in global order
- */
-export interface ReadByGlobalPositionOptions {
-  /** Return only events with a global position greater than this one. Defaults to the start. */
-  after?: bigint;
-  /** Maximum number of events to return. */
-  maxCount?: number;
 }
 
 /**
@@ -181,7 +170,6 @@ export type FirestoreReadEvent<EventType extends Event = Event> = ReadEvent<
  */
 export interface CollectionConfig {
   streams: string;
-  counters: string;
 }
 
 /**
@@ -194,7 +182,6 @@ export interface AppendedEvent {
   messageId: string;
   streamName: string;
   streamVersion: number;
-  globalPosition: number;
   timestamp: Timestamp;
 }
 
@@ -250,14 +237,6 @@ export interface FirestoreEventStore {
   readStream<EventType extends Event>(
     streamName: string,
     options?: ReadStreamOptions,
-  ): Promise<FirestoreReadEvent<EventType>[]>;
-
-  /**
-   * Read events of every stream in global order. Needs the collection group index
-   * on `events.globalPosition` (see the README for the index definition).
-   */
-  readByGlobalPosition<EventType extends Event>(
-    options?: ReadByGlobalPositionOptions,
   ): Promise<FirestoreReadEvent<EventType>[]>;
 
   /**

@@ -9,7 +9,7 @@ type DocRecord = {
 
 type CollectionData = Map<string, DocRecord>;
 
-type WhereOp = '==' | '>=' | '<=' | '>' | '<';
+type WhereOp = '==' | '>=' | '<=' | '<';
 
 type QueryFilter = {
   field: string;
@@ -51,17 +51,7 @@ class DocumentReference {
     public readonly id: string,
     private readonly collectionData: CollectionData,
     public readonly path: string,
-    private readonly collectionId: string = '',
-    private readonly ownerDocId?: string,
   ) {}
-
-  /** The collection holding this document; its own `parent` is the owning document, if any. */
-  get parent(): { id: string; parent: { id: string } | null } {
-    return {
-      id: this.collectionId,
-      parent: this.ownerDocId !== undefined ? { id: this.ownerDocId } : null,
-    };
-  }
 
   collection(name: string): CollectionReference {
     const record = this.firestore.ensureDocRecord(this.collectionData, this.id);
@@ -71,7 +61,6 @@ class DocumentReference {
       name,
       subcollection,
       `${this.path}/${name}`,
-      this.id,
     );
   }
 
@@ -95,7 +84,6 @@ class CollectionReference {
     public readonly id: string,
     protected readonly collectionData: CollectionData,
     public readonly path: string,
-    protected readonly ownerDocId?: string,
   ) {}
 
   doc(id: string): DocumentReference {
@@ -104,8 +92,6 @@ class CollectionReference {
       id,
       this.collectionData,
       `${this.path}/${id}`,
-      this.id,
-      this.ownerDocId,
     );
   }
 
@@ -127,49 +113,6 @@ class CollectionReference {
 
   getEntries(): Array<[string, DocRecord]> {
     return Array.from(this.collectionData.entries());
-  }
-}
-
-/**
- * Every collection with the given name, at any depth. Entry keys are `<ownerDocId>/<docId>`
- * so documents of different parents never collide.
- */
-class CollectionGroupReference extends CollectionReference {
-  constructor(
-    firestore: InMemoryFirestore,
-    id: string,
-    private readonly members: Array<{
-      ownerDocId?: string;
-      data: CollectionData;
-    }>,
-  ) {
-    super(firestore, id, new Map(), id);
-  }
-
-  override doc(key: string): DocumentReference {
-    const separator = key.indexOf('/');
-    const ownerDocId = key.slice(0, separator);
-    const docId = key.slice(separator + 1);
-    const member = this.members.find(
-      (m) => (m.ownerDocId ?? '') === ownerDocId && m.data.has(docId),
-    );
-    return new DocumentReference(
-      this.firestore,
-      docId,
-      member?.data ?? new Map<string, DocRecord>(),
-      `${this.id}/${key}`,
-      this.id,
-      ownerDocId === '' ? undefined : ownerDocId,
-    );
-  }
-
-  override getEntries(): Array<[string, DocRecord]> {
-    return this.members.flatMap(({ ownerDocId, data }) =>
-      Array.from(data.entries()).map(([docId, record]): [string, DocRecord] => [
-        `${ownerDocId ?? ''}/${docId}`,
-        record,
-      ]),
-    );
   }
 }
 
@@ -309,31 +252,6 @@ export class InMemoryFirestore {
     return new CollectionReference(this, name, this.getCollection(name), name);
   }
 
-  collectionGroup(name: string): CollectionReference {
-    const members: Array<{ ownerDocId?: string; data: CollectionData }> = [];
-
-    const visit = (
-      collection: CollectionData,
-      collectionName: string,
-      ownerDocId?: string,
-    ): void => {
-      if (collectionName === name) {
-        members.push({ ownerDocId, data: collection });
-      }
-      for (const [docId, record] of collection.entries()) {
-        for (const [subName, sub] of record.subcollections.entries()) {
-          visit(sub, subName, docId);
-        }
-      }
-    };
-
-    for (const [collectionName, collection] of this.collections.entries()) {
-      visit(collection, collectionName);
-    }
-
-    return new CollectionGroupReference(this, name, members);
-  }
-
   listCollections(): Promise<CollectionReference[]> {
     const collections = Array.from(this.collections.entries())
       .filter(([, data]) => data.size > 0)
@@ -408,8 +326,6 @@ function matchesFilter(data: DocumentData, filter: QueryFilter): boolean {
       return (value as number) >= (filter.value as number);
     case '<=':
       return (value as number) <= (filter.value as number);
-    case '>':
-      return (value as number) > (filter.value as number);
     case '<':
       return (value as number) < (filter.value as number);
     default:

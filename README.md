@@ -12,7 +12,7 @@ Google Firestore event store implementation for [Emmett](https://event-driven-io
 - ✅ **Type-Safe** - Full TypeScript support with comprehensive types
 - ✅ **Minimal Boilerplate** - Simple, intuitive API
 - ✅ **Subcollection-based** - Efficient Firestore-native structure (no size limits!)
-- ✅ **Global Event Ordering** - Maintain total ordering across all streams
+- ✅ **No Shared Documents** - An append writes only its own stream, so appends to different streams never contend
 - ✅ **Testing Utilities** - Helper functions for easy testing
 - ✅ **Emmett Compatible** - Works seamlessly with the Emmett ecosystem
 
@@ -77,18 +77,16 @@ Events are stored using a **subcollection pattern** for optimal performance:
       0000000000: { type, data, ... }  # Zero-padded version IDs
       0000000001: { type, data, ... }
       0000000002: { type, data, ... }
-
-/_counters/                            # System collection
-  global_position/
-    value: number
 ```
+
+The store keeps no global order of events across streams and no counter document.
 
 **Benefits of this structure:**
 
 - ✅ No document size limits (Firestore 1MB limit doesn't apply to subcollections)
 - ✅ Natural isolation per stream
 - ✅ Automatic ordering (document IDs sort naturally)
-- ✅ No composite indexes needed (only `readByGlobalPosition` needs a collection group index, see its section)
+- ✅ No indexes needed
 - ✅ Efficient queries
 
 ### Optimistic Concurrency
@@ -134,7 +132,6 @@ Creates a Firestore event store instance.
 - `options`: Optional configuration
   - `collections`: Custom collection names
     - `streams`: Stream collection name (default: `"streams"`)
-    - `counters`: Counter collection name (default: `"_counters"`)
   - `hooks`: Extension points (see [Append hooks](#append-hooks))
 
 **Returns:** `FirestoreEventStore`
@@ -143,14 +140,13 @@ Creates a Firestore event store instance.
 const eventStore = getFirestoreEventStore(firestore, {
   collections: {
     streams: 'my_streams',
-    counters: 'my_counters',
   },
 });
 ```
 
 ### Append hooks
 
-`hooks.beforeCommit` runs inside the transaction of an append, after the events are written to it. It receives the transaction and the appended events, each with its `messageId`, stream and positions. What it writes on the transaction commits together with the events, and an error it throws aborts the append. This is how to keep something atomic with the events, such as a transactional outbox.
+`hooks.beforeCommit` runs inside the transaction of an append, after the events are written to it. It receives the transaction and the appended events, each with its `messageId`, stream name and stream version. What it writes on the transaction commits together with the events, and an error it throws aborts the append. This is how to keep something atomic with the events, such as a transactional outbox.
 
 ```typescript
 const eventStore = getFirestoreEventStore(firestore, {
@@ -247,42 +243,6 @@ const events = await eventStore.readStream('User-123', {
 const events = await eventStore.readStream('User-123', {
   maxCount: 100
 });
-```
-
-### `eventStore.readByGlobalPosition(options?)`
-
-Reads events of every stream in global order.
-
-**Parameters:**
-
-- `options`: Optional read options
-  - `after`: Return only events with a global position greater than this one (defaults to the start)
-  - `maxCount`: Maximum number of events to read
-
-```typescript
-// Read every event of every stream
-const all = await eventStore.readByGlobalPosition();
-
-// Read what happened after a known position
-const next = await eventStore.readByGlobalPosition({ after: 10n, maxCount: 100 });
-```
-
-**Required Firestore index:** this method runs a collection group query over `events` ordered by `globalPosition`, so a real Firestore project needs a collection group index on that field. Without it the query fails with `FAILED_PRECONDITION: The query requires an index`. The Firestore Emulator does not enforce indexes, so the error only shows up against a real project. Add this to your `firestore.indexes.json` and deploy it with `firebase deploy --only firestore:indexes`:
-
-```json
-{
-  "indexes": [],
-  "fieldOverrides": [
-    {
-      "collectionGroup": "events",
-      "fieldPath": "globalPosition",
-      "indexes": [
-        { "order": "ASCENDING", "queryScope": "COLLECTION" },
-        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
-      ]
-    }
-  ]
-}
 ```
 
 ### `eventStore.aggregateStream(streamName, evolve, initialState, options?)`
@@ -469,7 +429,6 @@ console.log(account.balance); // 150
 const eventStore = getFirestoreEventStore(firestore, {
   collections: {
     streams: 'app_streams',
-    counters: 'app_counters',
   },
 });
 ```
@@ -515,12 +474,12 @@ When appending events, the following happens atomically:
 
 1. Read current stream version
 2. Validate expected version
-3. Increment global position counter
-4. Append events to subcollection
-5. Update stream metadata
+3. Append events to subcollection
+4. Update stream metadata
+5. Run the `beforeCommit` hooks
 6. Commit transaction
 
-If any step fails or versions don't match, the entire transaction is rolled back.
+If any step fails or versions don't match, the entire transaction is rolled back. The transaction touches only the documents of its own stream, so concurrent appends to different streams do not contend.
 
 ## Performance Considerations
 
@@ -611,7 +570,6 @@ The package uses `@opentelemetry/api` directly. Spans are created passively:
 **Span names:**
 
 - `emmett.firestore.read_stream`
-- `emmett.firestore.read_by_global_position`
 - `emmett.firestore.append_to_stream`
 
 Each span is a child of the span active when the operation is called, and is active while the event store calls Firestore, so the spans of the Firestore client (`Transaction.Run`, `Transaction.Commit`, queries), which it creates when an OpenTelemetry SDK is registered, are its children. The `beforeCommit` hooks run under the append span too.

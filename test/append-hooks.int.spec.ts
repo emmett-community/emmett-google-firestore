@@ -90,9 +90,9 @@ describe('append hooks and returned message ids', () => {
       metadata: { actor: 'someone' },
       streamName: 'User-1',
       streamVersion: 0,
-      globalPosition: 1,
     });
-    expect(received[1]).toMatchObject({ streamVersion: 1, globalPosition: 2 });
+    expect(received[0]).not.toHaveProperty('globalPosition');
+    expect(received[1]).toMatchObject({ streamVersion: 1 });
     expect(received[1]).not.toHaveProperty('metadata');
   });
 
