@@ -311,9 +311,7 @@ describe('FirestoreEventStore Integration Tests', () => {
       expect(events[0].metadata.streamName).toBe(streamName);
       expect(events[0].metadata.streamVersion).toBe(BigInt(0));
       expect(events[0].metadata.streamPosition).toBe(BigInt(0));
-      expect(events[0].metadata.globalPosition).toBeGreaterThanOrEqual(
-        BigInt(0),
-      );
+      expect(events[0].metadata).not.toHaveProperty('globalPosition');
       expect(events[0].metadata.timestamp).toBeInstanceOf(Date);
     });
   });

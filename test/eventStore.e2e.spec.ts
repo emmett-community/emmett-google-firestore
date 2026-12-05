@@ -117,15 +117,14 @@ beforeEach(async () => {
 });
 
 describe('FirestoreEventStore E2E Tests', () => {
-  describe('global position', () => {
-    it('should assign sequential global positions across streams', async () => {
+  describe('append to different streams', () => {
+    it('should write only the documents of its own stream', async () => {
       await eventStore.appendToStream('User-A', [
         {
           type: 'UserRegistered',
           data: { userId: 'A', email: 'a@example.com', name: 'A' },
         } as UserEvent,
       ]);
-
       await eventStore.appendToStream('User-B', [
         {
           type: 'UserRegistered',
@@ -133,51 +132,34 @@ describe('FirestoreEventStore E2E Tests', () => {
         } as UserEvent,
       ]);
 
-      const eventsA = await eventStore.readStream<UserEvent>('User-A');
-      const eventsB = await eventStore.readStream<UserEvent>('User-B');
-
-      expect(eventsA[0].metadata.globalPosition).toBe(BigInt(0));
-      expect(eventsB[0].metadata.globalPosition).toBe(BigInt(1));
-    });
-
-    it('should read events of every stream in global order, after a position', async () => {
-      const registered = (id: string): UserEvent => ({
-        type: 'UserRegistered',
-        data: { userId: id, email: `${id}@example.com`, name: id },
-      });
-
-      await eventStore.appendToStream('User-A', [
-        registered('a1'),
-        registered('a2'),
-      ]);
-      await eventStore.appendToStream('User-B', [registered('b1')]);
-      await eventStore.appendToStream('User-A', [registered('a3')]);
-
-      const all = await eventStore.readByGlobalPosition<UserEvent>();
-      expect(all.map((e) => e.metadata.globalPosition)).toEqual([
-        BigInt(0),
-        BigInt(1),
-        BigInt(2),
-        BigInt(3),
-      ]);
-      expect(all.map((e) => e.metadata.streamName)).toEqual([
-        'User-A',
-        'User-A',
-        'User-B',
-        'User-A',
-      ]);
-
-      const rest = await eventStore.readByGlobalPosition<UserEvent>({
-        after: BigInt(1),
-        maxCount: 2,
-      });
-      expect(rest.map((e) => e.metadata.globalPosition)).toEqual([
-        BigInt(2),
-        BigInt(3),
+      const collections = await firestore.listCollections();
+      expect(collections.map((collection) => collection.id)).toEqual([
+        'streams',
       ]);
     });
 
-    it('should return the same messageId when reading by stream and by global position', async () => {
+    it('should append to many streams at once without aborted transactions', async () => {
+      const appends = Array.from({ length: 50 }, (_, index) =>
+        eventStore.appendToStream(`User-${index}`, [
+          {
+            type: 'UserRegistered',
+            data: {
+              userId: String(index),
+              email: `${index}@example.com`,
+              name: String(index),
+            },
+          } as UserEvent,
+        ]),
+      );
+
+      const results = await Promise.allSettled(appends);
+
+      expect(results.filter((result) => result.status === 'rejected')).toEqual(
+        [],
+      );
+    });
+
+    it('should return a messageId in the shape of a UUID when reading a stream', async () => {
       await eventStore.appendToStream('User-A', [
         {
           type: 'UserRegistered',
@@ -185,11 +167,9 @@ describe('FirestoreEventStore E2E Tests', () => {
         } as UserEvent,
       ]);
 
-      const [byStream] = await eventStore.readStream<UserEvent>('User-A');
-      const [byPosition] = await eventStore.readByGlobalPosition<UserEvent>();
+      const [event] = await eventStore.readStream<UserEvent>('User-A');
 
-      expect(byStream.metadata.messageId).toMatch(/^[0-9a-f-]{36}$/);
-      expect(byPosition.metadata.messageId).toBe(byStream.metadata.messageId);
+      expect(event.metadata.messageId).toMatch(/^[0-9a-f-]{36}$/);
     });
   });
 

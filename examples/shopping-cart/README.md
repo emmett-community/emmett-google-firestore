@@ -63,7 +63,6 @@ Open <http://localhost:4000> in your browser to access Firebase Emulator UI:
 - `type`: Event type (e.g., "ProductItemAddedToShoppingCart")
 - `data`: Event payload with product details
 - `streamVersion`: Version within the stream (0, 1, 2, ...)
-- `globalPosition`: Global event position
 - `timestamp`: When the event occurred
 
 ### Command Line (Alternative)

@@ -14,7 +14,7 @@ const registered = (name: string): Registered => ({
   data: { name },
 });
 
-describe('messageId, global position and conflict status', () => {
+describe('messageId, stream only writes and conflict status', () => {
   let firestore: InMemoryFirestore;
 
   beforeEach(() => {
@@ -57,26 +57,23 @@ describe('messageId, global position and conflict status', () => {
     expect(event.metadata.messageId).toBe('User-1:0');
   });
 
-  it('reads events of every stream in global order, after a position', async () => {
+  it('writes only the streams collection, with no counter document', async () => {
     const store = newStore();
     await store.appendToStream('User-1', [registered('a')]);
     await store.appendToStream('User-2', [registered('b')]);
-    await store.appendToStream('User-1', [registered('c')]);
 
-    const all = await store.readByGlobalPosition<Registered>();
-    expect(all.map((e) => e.data.name)).toEqual(['a', 'b', 'c']);
-    expect(all.map((e) => e.metadata.streamName)).toEqual([
-      'User-1',
-      'User-2',
-      'User-1',
-    ]);
-    expect(all.map((e) => e.metadata.globalPosition)).toEqual([0n, 1n, 2n]);
+    const collections = await firestore.listCollections();
 
-    const rest = await store.readByGlobalPosition<Registered>({
-      after: 0n,
-      maxCount: 1,
-    });
-    expect(rest.map((e) => e.data.name)).toEqual(['b']);
+    expect(collections.map((collection) => collection.id)).toEqual(['streams']);
+  });
+
+  it('reads no global position in the metadata of an event', async () => {
+    const store = newStore();
+    await store.appendToStream('User-1', [registered('a')]);
+
+    const [event] = await store.readStream<Registered>('User-1');
+
+    expect(event.metadata).not.toHaveProperty('globalPosition');
   });
 
   it('throws a conflict error with status 412', async () => {

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-05
+
+### Removed
+
+- The global position and the counters document: an append writes only its own stream, so appends to different streams share no document and no longer contend. On a real Firestore a burst of 100 concurrent appends to 100 different streams aborted 50 of them with `cross-transaction contention`.
+- `readByGlobalPosition`, its span `emmett.firestore.read_by_global_position`, the `ReadByGlobalPositionOptions` type, the `globalPosition` field of the stored event, of the read metadata and of `AppendedEvent`, and the `counters` collection option.
+- `InMemoryFirestore`: `collectionGroup`, `parent` of a document reference and the `>` filter, which only `readByGlobalPosition` used.
+
+### Changed
+
+- `FirestoreReadEventMetadata` extends Emmett's `ReadEventMetadataWithoutGlobalPosition`.
+
+### Added
+
+- Tests: an append writes only the `streams` collection, and 50 concurrent appends to different streams finish with no aborted transaction.
+
 ## [0.9.0] - 2026-11-09
 
 ### Added
