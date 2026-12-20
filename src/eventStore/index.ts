@@ -23,6 +23,7 @@ export type {
 
 export {
   ExpectedVersionConflictError,
+  FirestoreEventStoreDefaultStreamVersion,
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
   NO_CONCURRENCY_CHECK,

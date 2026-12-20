@@ -68,6 +68,10 @@ class DocumentReference {
     return this.collectionData.get(this.id);
   }
 
+  get(): Promise<DocumentSnapshot> {
+    return Promise.resolve(new DocumentSnapshot(this, this.getRecord()));
+  }
+
   setData(data: DocumentData): void {
     const record = this.firestore.ensureDocRecord(this.collectionData, this.id);
     record.data = { ...data };

@@ -337,6 +337,60 @@ describe('FirestoreEventStore E2E Tests', () => {
       expect(result.streamExists).toBe(true);
       expect(result.currentStreamVersion).toBe(BigInt(1));
     });
+
+    it('should tell a stream without events from a stream with one event', async () => {
+      await eventStore.appendToStream('User-E2E-ONE', [
+        {
+          type: 'UserRegistered',
+          data: { userId: 'E2E', email: 'e@example.com', name: 'E2E' },
+        } as UserEvent,
+      ]);
+
+      const empty = await eventStore.aggregateStream('User-E2E-NONE', {
+        evolve,
+        initialState,
+      });
+      const one = await eventStore.aggregateStream('User-E2E-ONE', {
+        evolve,
+        initialState,
+      });
+
+      expect(empty.currentStreamVersion).toBe(BigInt(-1));
+      expect(one.currentStreamVersion).toBe(BigInt(0));
+    });
+
+    it('should fail the read when the stream has moved past the expected version', async () => {
+      const { nextExpectedStreamVersion } = await eventStore.appendToStream(
+        'User-E2E-MOVED',
+        [
+          {
+            type: 'UserRegistered',
+            data: { userId: 'M', email: 'm@example.com', name: 'M' },
+          } as UserEvent,
+        ],
+      );
+      await eventStore.appendToStream('User-E2E-MOVED', [
+        {
+          type: 'UserEmailChanged',
+          data: { userId: 'M', newEmail: 'n@example.com' },
+        } as UserEvent,
+      ]);
+
+      await expect(
+        eventStore.aggregateStream('User-E2E-MOVED', {
+          evolve,
+          initialState,
+          read: { expectedStreamVersion: nextExpectedStreamVersion },
+        }),
+      ).rejects.toBeInstanceOf(ExpectedVersionConflictError);
+
+      const current = await eventStore.aggregateStream('User-E2E-MOVED', {
+        evolve,
+        initialState,
+        read: { expectedStreamVersion: BigInt(1) },
+      });
+      expect(current.state.email).toBe('n@example.com');
+    });
   });
 
   describe('append hooks', () => {

@@ -34,6 +34,7 @@ import {
   NO_CONCURRENCY_CHECK,
   STREAM_DOES_NOT_EXIST,
   ExpectedVersionConflictError,
+  FirestoreEventStoreDefaultStreamVersion,
 } from './types';
 import {
   assertExpectedVersionMatchesCurrent,
@@ -181,6 +182,7 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
         options && 'maxCount' in options && options.maxCount !== undefined
           ? Number(options.maxCount)
           : undefined;
+      const expectedStreamVersion = options?.expectedStreamVersion;
 
       safeLog.debug(this.logger, 'Reading stream', {
         streamName,
@@ -189,10 +191,29 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
         maxCount: maxCountLimit,
       });
 
-      // Reference to events subcollection
-      let query = this.firestore
+      const streamRef = this.firestore
         .collection(this.collections.streams)
-        .doc(streamName)
+        .doc(streamName);
+
+      // Fail before reading the events when the caller holds a version the stream has left. The
+      // version is the one of the stream, not of the range read
+      if (
+        expectedStreamVersion !== undefined &&
+        expectedStreamVersion !== NO_CONCURRENCY_CHECK
+      ) {
+        const streamDoc = await withinSpan(span, () => streamRef.get());
+        assertExpectedVersionMatchesCurrent(
+          streamName,
+          expectedStreamVersion,
+          getCurrentStreamVersion(
+            streamDoc.exists,
+            (streamDoc.data() as StreamMetadata | undefined)?.version,
+          ),
+        );
+      }
+
+      // Reference to events subcollection
+      let query = streamRef
         .collection('events')
         .orderBy('streamVersion', 'asc');
 
@@ -261,7 +282,7 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
     const state = events.reduce(evolve, initialState());
     const currentStreamVersion = streamExists
       ? events[events.length - 1].metadata.streamVersion
-      : BigInt(0);
+      : FirestoreEventStoreDefaultStreamVersion;
 
     return {
       state,
@@ -485,6 +506,10 @@ function normalizeReadOptions(
     result.to = options.to;
   }
 
+  if (options.expectedStreamVersion !== undefined) {
+    result.expectedStreamVersion = options.expectedStreamVersion;
+  }
+
   return result;
 }
 
@@ -502,7 +527,7 @@ export function asEventStore(
     const streamExists = events.length > 0;
     const currentStreamVersion = streamExists
       ? events[events.length - 1].metadata.streamVersion
-      : BigInt(0);
+      : FirestoreEventStoreDefaultStreamVersion;
 
     return {
       currentStreamVersion,
