@@ -249,10 +249,20 @@ export class FirestoreEventStoreImpl implements FirestoreEventStore {
       span.recordException(error as Error);
       span.setStatus({ code: SpanStatusCode.ERROR });
 
-      safeLog.error(this.logger, 'Failed to read stream', {
-        streamName,
-        error,
-      });
+      // A stale version of the caller is not a failure of the store: it is logged as a warning, as the
+      // append does, so an alert on the error severity does not fire for it
+      if (error instanceof ExpectedVersionConflictError) {
+        safeLog.warn(this.logger, 'Version conflict during read', {
+          streamName,
+          expected: String(error.expected),
+          actual: String(error.actual),
+        });
+      } else {
+        safeLog.error(this.logger, 'Failed to read stream', {
+          streamName,
+          error,
+        });
+      }
 
       throw error;
     } finally {

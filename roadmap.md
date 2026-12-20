@@ -1,6 +1,6 @@
 # Roadmap
 
-Work planned for this library. Status was checked against the code of version 0.11.0.
+Work planned for this library. Status was checked against the code of version 0.11.1.
 
 Legend: Done, Partial, Open.
 

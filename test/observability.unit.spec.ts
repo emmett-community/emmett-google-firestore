@@ -193,6 +193,41 @@ describe('Observability', () => {
       );
     });
 
+    it('should call logger.warn, and not logger.error, on a version conflict of a read', async () => {
+      const logger: Logger = {
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+      };
+
+      const eventStore = getFirestoreEventStore(
+        firestore as unknown as Firestore,
+        {
+          observability: { logger },
+        },
+      );
+      await eventStore.appendToStream('Test-Stream', [
+        { type: 'TestEvent', data: { value: 1 } },
+      ]);
+
+      await expect(
+        eventStore.readStream('Test-Stream', {
+          expectedStreamVersion: BigInt(999),
+        }),
+      ).rejects.toThrow();
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          streamName: 'Test-Stream',
+          expected: '999',
+          actual: '0',
+        }),
+        'Version conflict during read',
+      );
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
     it('should call logger.error on failure with (context, message) format', async () => {
       const logger: Logger = {
         debug: jest.fn(),
