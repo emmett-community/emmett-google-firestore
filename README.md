@@ -120,6 +120,19 @@ await eventStore.appendToStream('User-123', events, {
 });
 ```
 
+The version of a stream is the version of its last event. The first event is version 0, so a stream with one event is at version 0 and a stream with no events is at version -1 (`FirestoreEventStoreDefaultStreamVersion`). The append returns the version after it as `nextExpectedStreamVersion`.
+
+A read accepts the same `expectedStreamVersion` and fails with an `ExpectedVersionConflictError` when the stream is not at that version, before it returns any event. Emmett's command handler passes the version to the read for this reason, so a caller that holds a stale version, from an `If-Match` header for example, stops without deciding on the new state. The append checks the version again, and that check is the one that holds.
+
+```typescript
+const { nextExpectedStreamVersion } = await eventStore.appendToStream('User-123', events);
+
+// Later, another append moved the stream, so this read fails
+await eventStore.readStream('User-123', {
+  expectedStreamVersion: nextExpectedStreamVersion,
+});
+```
+
 ## API Reference
 
 ### `getFirestoreEventStore(firestore, options?)`
@@ -223,6 +236,7 @@ Reads events from a stream.
   - `from`: Start version (inclusive)
   - `to`: End version (inclusive)
   - `maxCount`: Maximum number of events to read
+  - `expectedStreamVersion`: Fails with an `ExpectedVersionConflictError` when the stream is not at this version (a number, `STREAM_EXISTS` or `STREAM_DOES_NOT_EXIST`). It is the version of the stream, not of the range read
 
 **Returns:** `Promise<FirestoreReadEvent[]>`
 

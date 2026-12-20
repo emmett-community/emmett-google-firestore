@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-20
+
+### Added
+
+- `expectedStreamVersion` in the read options: `readStream` and `aggregateStream` fail with an `ExpectedVersionConflictError` when the stream is not at the expected version, as the in-memory, PostgreSQL and EventStoreDB event stores of Emmett do. Emmett's command handler passes the version to the read to stop early, so a caller that holds a stale version (an `If-Match` header, for example) no longer decides on the new state. The check uses the version of the stream, not of the range read, and `NO_CONCURRENCY_CHECK` or no option checks nothing.
+- `FirestoreEventStoreDefaultStreamVersion` (-1), the version of a stream with no events.
+- `InMemoryFirestore`: `get` of a document reference.
+- Tests: the expected version of a read, in the integration tests, in the end to end tests on the emulator and in a conformance suite that runs the same scenarios against the Firestore event store and the in-memory event store of Emmett.
+
+### Changed
+
+- `aggregateStream` and the `readStream` of `asEventStore` return the version -1, and no longer 0, for a stream with no events. The first event of a stream is version 0, so before this a stream with no events and a stream with one event had the same version.
+
 ## [0.10.0] - 2026-12-05
 
 ### Removed

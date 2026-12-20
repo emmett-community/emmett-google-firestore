@@ -120,7 +120,19 @@ export interface ReadStreamOptions {
   from?: bigint;
   to?: bigint;
   maxCount?: number;
+  /**
+   * Fails the read with an {@link ExpectedVersionConflictError} when the stream is not at this
+   * version, so a caller that holds a stale version stops before it decides anything. The append
+   * checks the same version again, and that check is the one that holds.
+   */
+  expectedStreamVersion?: ExpectedStreamVersion;
 }
+
+/**
+ * Version of a stream that has no events. The first event of a stream is version 0 (as in
+ * EventStoreDB), so a stream with one event and a stream with none have different versions.
+ */
+export const FirestoreEventStoreDefaultStreamVersion = BigInt(-1);
 
 /**
  * Metadata stored in Firestore stream document

@@ -7,6 +7,7 @@ import {
   STREAM_EXISTS,
   NO_CONCURRENCY_CHECK,
   ExpectedVersionConflictError,
+  FirestoreEventStoreDefaultStreamVersion,
 } from '../src';
 import { InMemoryFirestore } from './support/inMemoryFirestore';
 
@@ -353,7 +354,132 @@ describe('FirestoreEventStore Integration Tests', () => {
 
       expect(result.state.status).toBe('Empty');
       expect(result.streamExists).toBe(false);
-      expect(result.currentStreamVersion).toBe(BigInt(0));
+      expect(result.currentStreamVersion).toBe(
+        FirestoreEventStoreDefaultStreamVersion,
+      );
+    });
+
+    it('should tell a stream without events from a stream with one event', async () => {
+      await eventStore.appendToStream('User-ONE', [
+        {
+          type: 'UserRegistered',
+          data: { userId: 'ONE', email: 'one@example.com', name: 'ONE' },
+        } as UserEvent,
+      ]);
+
+      const empty = await eventStore.aggregateStream('User-NONE', {
+        evolve,
+        initialState,
+      });
+      const one = await eventStore.aggregateStream('User-ONE', {
+        evolve,
+        initialState,
+      });
+
+      expect(empty.currentStreamVersion).toBe(BigInt(-1));
+      expect(one.currentStreamVersion).toBe(BigInt(0));
+    });
+
+    describe('expected stream version on read', () => {
+      const registered = (id: string): UserEvent => ({
+        type: 'UserRegistered',
+        data: { userId: id, email: `${id}@example.com`, name: id },
+      });
+
+      it('should read when the stream is at the expected version', async () => {
+        const { nextExpectedStreamVersion } = await eventStore.appendToStream(
+          'User-AT',
+          [registered('AT')],
+        );
+
+        const result = await eventStore.aggregateStream('User-AT', {
+          evolve,
+          initialState,
+          read: { expectedStreamVersion: nextExpectedStreamVersion },
+        });
+
+        expect(result.state.status).toBe('Registered');
+      });
+
+      it('should fail the read when the stream has moved past the expected version', async () => {
+        const { nextExpectedStreamVersion } = await eventStore.appendToStream(
+          'User-MOVED',
+          [registered('MOVED')],
+        );
+        await eventStore.appendToStream('User-MOVED', [
+          {
+            type: 'UserEmailChanged',
+            data: { userId: 'MOVED', newEmail: 'new@example.com' },
+          } as UserEvent,
+        ]);
+
+        await expect(
+          eventStore.aggregateStream('User-MOVED', {
+            evolve,
+            initialState,
+            read: { expectedStreamVersion: nextExpectedStreamVersion },
+          }),
+        ).rejects.toBeInstanceOf(ExpectedVersionConflictError);
+      });
+
+      it('should check the version of the stream, not of the range read', async () => {
+        await eventStore.appendToStream('User-RANGE', [
+          registered('RANGE'),
+          {
+            type: 'UserEmailChanged',
+            data: { userId: 'RANGE', newEmail: 'a@example.com' },
+          } as UserEvent,
+        ]);
+
+        const result = await eventStore.aggregateStream('User-RANGE', {
+          evolve,
+          initialState,
+          read: { to: BigInt(0), expectedStreamVersion: BigInt(1) },
+        });
+
+        expect(result.state.email).toBe('RANGE@example.com');
+      });
+
+      it('should fail when a version is expected of a stream that does not exist', async () => {
+        await expect(
+          eventStore.readStream('User-MISSING', {
+            expectedStreamVersion: BigInt(0),
+          }),
+        ).rejects.toBeInstanceOf(ExpectedVersionConflictError);
+      });
+
+      it('should honour STREAM_DOES_NOT_EXIST and STREAM_EXISTS', async () => {
+        await eventStore.appendToStream('User-KIND', [registered('KIND')]);
+
+        await expect(
+          eventStore.readStream('User-KIND', {
+            expectedStreamVersion: STREAM_DOES_NOT_EXIST,
+          }),
+        ).rejects.toBeInstanceOf(ExpectedVersionConflictError);
+        await expect(
+          eventStore.readStream('User-KIND', {
+            expectedStreamVersion: STREAM_EXISTS,
+          }),
+        ).resolves.toHaveLength(1);
+        await expect(
+          eventStore.readStream('User-NEVER', {
+            expectedStreamVersion: STREAM_DOES_NOT_EXIST,
+          }),
+        ).resolves.toEqual([]);
+      });
+
+      it('should not check anything with NO_CONCURRENCY_CHECK or without the option', async () => {
+        await eventStore.appendToStream('User-FREE', [registered('FREE')]);
+
+        await expect(
+          eventStore.readStream('User-FREE', {
+            expectedStreamVersion: NO_CONCURRENCY_CHECK,
+          }),
+        ).resolves.toHaveLength(1);
+        await expect(eventStore.readStream('User-FREE')).resolves.toHaveLength(
+          1,
+        );
+      });
     });
 
     it('should aggregate events to current state', async () => {

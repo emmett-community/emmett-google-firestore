@@ -1,6 +1,6 @@
 # Roadmap
 
-Work planned for this library. Status was checked against the code of version 0.10.0.
+Work planned for this library. Status was checked against the code of version 0.11.0.
 
 Legend: Done, Partial, Open.
 
@@ -14,6 +14,7 @@ Legend: Done, Partial, Open.
 | Hook inside the transaction of an append, and `messageId` returned by the append | Done | `hooks.beforeCommit` and `messageIds` (0.7.0). Generic: it lets a caller keep writes atomic with the events, such as a transactional outbox |
 | Hook for one append only | Done | `beforeCommit` option of `appendToStream`, run after the store hook (0.8.0). Generic: it lets a caller keep a write atomic with one append, such as the record of an inbox. The in-memory fake gains `create` and `delete` in transactions, with the `ALREADY_EXISTS` failure of `create` |
 | No shared document between appends to different streams | Done | Before 0.10.0 every append wrote one counters document that assigned a global position. On a real Firestore a burst of 100 concurrent appends to 100 different streams gave `ABORTED: Aborted due to cross-transaction contention`, 50 failed appends, 25 nacks of the messages that triggered them, 732 deliveries for 100 messages and 260 s to finish, with every message still having its effect once. The emulator showed it too when the appends were truly concurrent: 100 concurrent appends from one process aborted 97 with the counter and none without it. 0.10.0 removes the counters document, the global position and `readByGlobalPosition`: an append writes only its own stream. Tests: the append writes only the `streams` collection, and 50 concurrent appends to different streams finish with no aborted transaction (e2e on the emulator) |
+| Expected version of a read | Done | Emmett's command handler passes `expectedStreamVersion` to the read to fail fast, and the in-memory, PostgreSQL and EventStoreDB stores check it; this one ignored it and only checked on the append, so a command with no effect answered success to a caller that held a stale version. 0.11.0 checks it in `readStream` and `aggregateStream` against the version of the stream, and a conformance suite runs the same scenarios against the in-memory event store of Emmett. A stream with no events has the version -1, so it differs from a stream with one event (version 0) |
 | Concurrent appends to different streams on a real Firestore | Open | Problem: the burst above was measured on a real Firestore with the counter and on the emulator without it; no run on a real Firestore without the counter. Done when: a burst of concurrent appends to different streams runs on a real Firestore and the number of aborted appends is recorded. Dependency: a real environment |
 | Lint and format check in CI | Done | `build_and_test` runs `npm run lint` and `npm run format:check` before the build (0.8.1) |
 | Spans of the Firestore client under the event store spans | Done | The operation span is active while the store calls Firestore (0.8.1), covered by unit tests with an OpenTelemetry SDK registered |
